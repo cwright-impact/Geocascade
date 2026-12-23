@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Geocascade</title>
+<style>
+body { font-family: system-ui, sans-serif; max-width: 480px; margin: 40px auto; padding: 20px; background: #0f172a; color: #e2e8f0; }
+h1 { text-align: center; margin-bottom: 5px; }
+#date { text-align: center; color: #94a3b8; margin-bottom: 10px; }
+#level-select { text-align: center; margin-bottom: 20px; }
+#level-select button { margin: 0 6px; padding: 10px 16px; background: #334155; }
+#level-select button.active { background: #22c55e; }
+.clue { background: #1e293b; padding: 16px; border-radius: 12px; margin: 12px 0; border-left: 4px solid #22c55e; }
+#input-area { display: flex; gap: 8px; margin: 20px 0; position: relative; }
+input { flex: 1; padding: 12px; font-size: 1.1em; border-radius: 8px; border: none; }
+button { padding: 12px 18px; font-size: 1em; background: #22c55e; color: white; border: none; border-radius: 8px; cursor: pointer; }
+button:disabled { background: #475569; cursor: not-allowed; }
+#message { text-align: center; min-height: 1.5em; font-weight: bold; margin: 10px 0; font-size: 1.1em; }
+#message.correct { color: #22c55e; font-size: 1.4em; background: #14532d; padding: 12px; border-radius: 8px; }
+.score { text-align: center; font-size: 1.2em; margin-top: 15px; }
+#guesses { margin-top: 10px; }
+.guess { padding: 8px 12px; margin: 4px 0; border-radius: 6px; background: #1e293b; }
+.guess.wrong { border-left: 4px solid #ef4444; }
+.guess.correct { border-left: 4px solid #22c55e; background: #14532d; font-weight: bold; }
+.counter { text-align: center; color: #94a3b8; margin-bottom: 8px; }
+#dropdown { position: absolute; top: 100%; left: 0; right: 90px; background: #1e293b; border-radius: 8px; max-height: 220px; overflow-y: auto; z-index: 10; display: none; border: 1px solid #334155; }
+.option { padding: 10px 14px; cursor: pointer; }
+.option:hover, .option.active { background: #334155; }
+</style>
+</head>
+<body>
+<h1>Geocascade</h1>
+<div id="date"></div>
+<div id="level-select">
+  <button id="btn-easy" onclick="setLevel('easy')">Easy</button>
+  <button id="btn-medium" onclick="setLevel('medium')">Medium</button>
+  <button id="btn-hard" onclick="setLevel('hard')">Hard</button>
+</div>
+<div id="clues"></div>
+<div class="counter" id="counter">Guesses: 0 / 7</div>
+<div id="input-area">
+  <input id="guess" type="text" placeholder="Type the country name..." autocomplete="off">
+  <button id="guess-btn" onclick="makeGuess()">Guess</button>
+  <button id="next-btn" onclick="nextClue()">Next Clue</button>
+  <div id="dropdown"></div>
+</div>
+<div id="message"></div>
+<div id="guesses"></div>
+<div class="score" id="score"></div>
+
+<script>
+// The day is fixed when the page loads, so a game left open past midnight keeps its puzzle.
+const TODAY = new Date();
+const TODAY_KEY = `${TODAY.getFullYear()}-${String(TODAY.getMonth() + 1).padStart(2, '0')}-${String(TODAY.getDate()).padStart(2, '0')}`;
+// Days since 1970 (local date). Unlike a YYYYMMDD number, this goes up by exactly 1 every day,
+// so the rotation doesn't skip or repeat puzzles at the end of a month.
+const TODAY_NUMBER = Math.floor(Date.UTC(TODAY.getFullYear(), TODAY.getMonth(), TODAY.getDate()) / 86400000);
+const STORAGE_KEY = 'geocascade-state';
+
+const countries = [
+  "Afghanistan","Albania","Algeria","Andorra","Angola","Antigua and Barbuda","Argentina","Armenia","Australia","Austria","Azerbaijan",
+  "Bahamas","Bahrain","Bangladesh","Barbados","Belarus","Belgium","Belize","Benin","Bhutan","Bolivia",
+  "Bosnia and Herzegovina","Botswana","Brazil","Brunei","Bulgaria","Burkina Faso","Burundi","Cabo Verde","Cambodia","Cameroon",
+  "Canada","Central African Republic","Chad","Chile","China","Colombia","Comoros","Congo","Costa Rica","Croatia",
+  "Cuba","Cyprus","Czech Republic","Democratic Republic of the Congo","Denmark","Djibouti","Dominica","Dominican Republic","Ecuador","Egypt","El Salvador",
+  "Equatorial Guinea","Eritrea","Estonia","Eswatini","Ethiopia","Fiji","Finland","France","Gabon","Gambia",
+  "Georgia","Germany","Ghana","Greece","Grenada","Guatemala","Guinea","Guinea-Bissau","Guyana","Haiti",
+  "Honduras","Hungary","Iceland","India","Indonesia","Iran","Iraq","Ireland","Israel","Italy","Ivory Coast",
+  "Jamaica","Japan","Jordan","Kazakhstan","Kenya","Kiribati","Kosovo","Kuwait","Kyrgyzstan","Laos","Latvia",
+  "Lebanon","Lesotho","Liberia","Libya","Liechtenstein","Lithuania","Luxembourg","Madagascar","Malawi","Malaysia",
+  "Maldives","Mali","Malta","Marshall Islands","Mauritania","Mauritius","Mexico","Micronesia","Moldova","Monaco",
+  "Mongolia","Montenegro","Morocco","Mozambique","Myanmar","Namibia","Nauru","Nepal","Netherlands","New Zealand",
+  "Nicaragua","Niger","Nigeria","North Korea","North Macedonia","Norway","Oman","Pakistan","Palau","Palestine",
+  "Panama","Papua New Guinea","Paraguay","Peru","Philippines","Poland","Portugal","Qatar","Romania","Russia",
+  "Rwanda","Saint Kitts and Nevis","Saint Lucia","Saint Vincent and the Grenadines","Samoa","San Marino","Sao Tome and Principe","Saudi Arabia","Senegal","Serbia",
+  "Seychelles","Sierra Leone","Singapore","Slovakia","Slovenia","Solomon Islands","Somalia","South Africa","South Korea","South Sudan",
+  "Spain","Sri Lanka","Sudan","Suriname","Sweden","Switzerland","Syria","Taiwan","Tajikistan","Tanzania",
+  "Thailand","Timor-Leste","Togo","Tonga","Trinidad and Tobago","Tunisia","Turkey","Turkmenistan","Tuvalu","Uganda",
+  "Ukraine","United Arab Emirates","United Kingdom","United States","Uruguay","Uzbekistan","Vanuatu","Vatican City","Venezuela","Vietnam",
+  "Yemen","Zambia","Zimbabwe"
+];
+
+// Other names a player might type. Each is accepted as a guess for the country on the left
+// and also finds that country in the suggestions.
+const aliases = {
+  "United States": ["USA", "US", "United States of America", "America"],
+  "United Kingdom": ["UK", "Great Britain", "Britain"],
+  "Czech Republic": ["Czechia"],
+  "Myanmar": ["Burma"],
+  "Cabo Verde": ["Cape Verde"],
+  "Eswatini": ["Swaziland"],
+  "Timor-Leste": ["East Timor"],
+  "Ivory Coast": ["Côte d'Ivoire"],
+  "Democratic Republic of the Congo": ["DRC", "DR Congo", "Congo-Kinshasa"],
+  "Congo": ["Republic of the Congo", "Congo-Brazzaville"],
+  "Netherlands": ["Holland"],
+  "United Arab Emirates": ["UAE"],
+  "Turkey": ["Türkiye"],
+  "South Korea": ["Republic of Korea"],
+  "North Korea": ["DPRK"],
+  "Vatican City": ["Vatican", "Holy See"],
+  "North Macedonia": ["Macedonia"],
+  "Bosnia and Herzegovina": ["Bosnia"],
+  "Russia": ["Russian Federation"],
+  "Micronesia": ["Federated States of Micronesia"],
+  "Sao Tome and Principe": ["São Tomé and Príncipe", "Sao Tome"],
+  "Saint Kitts and Nevis": ["Saint Kitts"],
+  "Saint Vincent and the Grenadines": ["Saint Vincent"],
+  "Trinidad and Tobago": ["Trinidad"],
+  "Antigua and Barbuda": ["Antigua"],
+  "Vietnam": ["Viet Nam"],
+  "Laos": ["Lao PDR"],
+  "Brunei": ["Brunei Darussalam"],
+  "Syria": ["Syrian Arab Republic"],
+  "Palestine": ["State of Palestine"],
+  "Papua New Guinea": ["PNG"],
+  "Central African Republic": ["CAR"],
+  "New Zealand": ["Aotearoa"]
+};
+
+// Lowercase, drop accents and punctuation, "&" -> "and", "St" -> "Saint", drop a leading "The".
+function normalizeName(str) {
+  return str
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/&/g, ' and ')
+    .replace(/[.'’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/^the /, '')
+    .replace(/\bst\b/g, 'saint');
+}
+
+const nameIndex = new Map();     // normalized name or alias -> country
+const searchTerms = new Map();   // country -> normalized names to match while typing
+countries.forEach(c => {
+  const terms = [c, ...(aliases[c] || [])].map(normalizeName);
+  searchTerms.set(c, terms);
+  terms.forEach(t => nameIndex.set(t, c));
+});
+
+function resolveCountry(raw) {
+  return nameIndex.get(normalizeName(raw)) || null;
+}
+
+const allPuzzles = [
+  {
+    country: "Portugal",
+    clues: {
+      easy: ["This country is in Europe.","It has a long Atlantic coastline.","Its capital is Lisbon.","It shares a border with only one other country.","It was once a major colonial power with a large empire.","Famous for port wine, fado music, and explorers."],
+      medium: ["Its westernmost point is also the westernmost point of continental Europe.","The Douro River is famous for wine production in this country.","It is the oldest nation-state in Europe still within its original borders.","The Treaty of Tordesillas involved this country and Spain.","Azulejo tiles are a traditional form of decoration here.","The oldest university in the country is in Coimbra."],
+      hard: ["The 1755 earthquake destroyed much of its capital and led to early modern seismic studies.","It was the first European country to reach India by sea.","The Carnation Revolution ended a long dictatorship in 1974.","Its national anthem, A Portuguesa, was adopted in 1911 after the monarchy was overthrown.","The Berlengas Archipelago is a UNESCO Biosphere Reserve off its coast.","The Battle of Aljubarrota in 1385 secured its independence from Castile."]
+    }
+  },
+  {
+    country: "New Zealand",
+    clues: {
+      easy: ["This country is in the Southern Hemisphere.","It is an island nation.","Its capital is Wellington.","It has more sheep than people.","Known for dramatic landscapes used in Lord of the Rings.","Maori culture is a major part of its identity."],
+      medium: ["It was the last major landmass settled by humans.","The Treaty of Waitangi is its founding document.","It has more golf courses per capita than almost any other country.","Milford Sound is one of its most famous fjords.","In 1893 it became the first self-governing country to give women the vote.","The kiwi bird is a national symbol."],
+      hard: ["It sits on the boundary between the Pacific and Australian tectonic plates.","The Taupo Volcanic Zone is one of the most active in the world.","It has no native land mammals except bats.","The Waitomo Caves are famous for glowworms.","It is one of the world's largest exporters of dairy products.","Its official name in Maori is Aotearoa."]
+    }
+  },
+  {
+    country: "Morocco",
+    clues: {
+      easy: ["This country is in Africa.","It lies just across a narrow strait from Spain.","Its capital is Rabat.","It is home to the Atlas Mountains.","Famous for colorful markets, tagine, and desert dunes.","The city of Marrakech is a major tourist destination."],
+      medium: ["It is the only African country with both Atlantic and Mediterranean coasts.","The city of Fez is known for its medieval medina and tanneries.","It has one of the oldest universities in the world in Fez.","The High Atlas contains North Africa’s highest peak.","It was a French and Spanish protectorate until the 1950s.","Couscous is the national dish."],
+      hard: ["The Almoravid and Almohad dynasties originated here.","It controls most of the disputed Western Sahara territory.","The Kasbah of Ait Benhaddou is a UNESCO site often used in films.","It is home to Noor Ouarzazate, one of the world's largest concentrated solar power plants.","The Rif Mountains were historically known for cannabis cultivation.","Its flag has a green pentagram on a red field."]
+    }
+  },
+  {
+    country: "Vietnam",
+    clues: {
+      easy: ["This country is in Southeast Asia.","It has a long coastline along the South China Sea.","Its capital is Hanoi.","It is known for phở and a famous coffee culture.","The Mekong Delta is in the south of this country.","Halong Bay is one of its most iconic natural sites."],
+      medium: ["It was divided into North and South until 1975.","The Cu Chi Tunnels near its largest city were used by guerrilla fighters.","It is the world’s second-largest coffee exporter.","The Imperial City of Hue was the seat of the Nguyen Dynasty.","Ao dai is the traditional dress.","It has a single-party socialist government."],
+      hard: ["The Battle of Dien Bien Phu ended French colonial rule.","It claims the Paracel and Spratly Islands in the South China Sea.","The Dong Son culture produced distinctive bronze drums.","It is the world’s largest producer of black pepper.","The Perfume River runs through its former imperial capital.","Its currency is the dong."]
+    }
+  },
+  {
+    country: "Iceland",
+    clues: {
+      easy: ["This country is in the North Atlantic.","It is an island nation with very few trees.","Its capital is Reykjavik.","It has active volcanoes and geothermal energy.","Famous for the Northern Lights and hot springs.","Most of its electricity comes from renewable sources."],
+      medium: ["It sits on the Mid-Atlantic Ridge.","The Althing is one of the world’s oldest parliaments.","It has no standing army.","The Blue Lagoon is a famous geothermal spa.","It was settled by Norse people in the 9th century.","Most people use surnames formed from a parent's first name rather than family names."],
+      hard: ["The 2010 Eyjafjallajökull eruption disrupted European air travel.","It publishes more books per person than almost any other country.","The Golden Circle is a popular tourist route.","The island of Surtsey off its coast was formed by an eruption in the 1960s.","No horses may be imported, and native horses that leave can never return.","It has more volcanoes than any other European country."]
+    }
+  },
+  {
+    country: "Chile",
+    clues: {
+      easy: ["This country is in South America.","It is a long, narrow country along the Pacific coast.","Its capital is Santiago.","It includes Easter Island and part of Patagonia.","Home to the Atacama Desert, one of the driest places on Earth.","Known for wine, copper, and the Andes mountains."],
+      medium: ["It is the world’s longest north-south country.","The Atacama Desert has some of the clearest skies for astronomy.","It owns Easter Island (Rapa Nui).","The Andes form its eastern border.","It is the world’s largest copper producer.","Torres del Paine is a famous national park in its south."],
+      hard: ["The 1960 Valdivia earthquake was the strongest ever recorded.","It has a claim on part of Antarctica.","The Mapuche are its largest indigenous group.","Its poets Gabriela Mistral and Pablo Neruda both won the Nobel Prize in Literature.","The Humboldt Current influences its climate.","Its national dance is the cueca."]
+    }
+  },
+  {
+    country: "Thailand",
+    clues: {
+      easy: ["This country is in Southeast Asia.","It was never colonized by a European power.","Its capital is Bangkok.","Famous for temples, beaches, and street food.","The Chao Phraya River runs through its capital.","Known for Thai boxing (Muay Thai) and pad thai."],
+      medium: ["Its kings belong to the Chakri dynasty, founded in 1782.","The Grand Palace is in its capital.","It has a constitutional monarchy.","Songkran is its famous water festival.","It is one of the world’s top rice exporters.","The Emerald Buddha is a sacred statue."],
+      hard: ["The 1932 revolution ended absolute monarchy.","Its former capital Ayutthaya was sacked by Burmese forces in 1767.","Sukhothai, founded in the 13th century, is often called its first kingdom.","Major flooding in 2011 disrupted the world's supply of computer hard drives.","The Dvaravati culture was an early civilization here.","Its name in its own language is often translated as “Land of the Free.”"]
+    }
+  },
+  {
+    country: "Norway",
+    clues: {
+      easy: ["This country is in Northern Europe.","It has a very long coastline with deep fjords.","Its capital is Oslo.","It is one of the world’s top oil producers.","Famous for the Northern Lights and midnight sun.","Home to the Nobel Peace Prize ceremony."],
+      medium: ["Counting its many islands, its coastline is about 100,000 km long.","The Svalbard archipelago is part of its territory.","It is not a member of the European Union.","It was one of the homelands of the Vikings.","It has topped the UN Human Development Index for many years.","The Hurtigruten is a famous coastal ferry."],
+      hard: ["The Lofoten Islands are known for cod fishing and dramatic scenery.","It has the world’s largest sovereign wealth fund.","The Geirangerfjord is a UNESCO World Heritage site.","It was in a personal union with Sweden until 1905.","The stave churches are a unique architectural form.","Its national day is May 17."]
+    }
+  }
+];
+
+const levelOffsets = { easy: 0, medium: 3, hard: 5 };
+
+let currentLevel = "easy";
+let levelStates = {
+  easy: null,
+  medium: null,
+  hard: null
+};
+
+const input = document.getElementById('guess');
+const dropdown = document.getElementById('dropdown');
+let activeOption = -1;
+
+function getPuzzleForLevel(level) {
+  const offset = levelOffsets[level] || 0;
+  const idx = (TODAY_NUMBER + offset) % allPuzzles.length;
+  return allPuzzles[idx];
+}
+
+function createFreshState(level) {
+  return {
+    puzzle: getPuzzleForLevel(level),
+    clueIndex: 0,
+    solved: false,           // true once the game for this level is over (won or lost)
+    guesses: [],
+    maxGuesses: 7,
+    score: null,
+    message: `Level set to ${level}. Wrong guesses and Next Clue both use a guess.`
+  };
+}
+
+// Today's progress is saved so a refresh doesn't restart the puzzle.
+function saveState() {
+  try {
+    const levels = {};
+    for (const level in levelStates) {
+      if (!levelStates[level]) continue;
+      const { puzzle, ...rest } = levelStates[level];
+      levels[level] = rest;
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ day: TODAY_KEY, currentLevel, levels }));
+  } catch (e) { /* storage unavailable: play continues without saving */ }
+}
+
+function loadState() {
+  try {
+    const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (!data || data.day !== TODAY_KEY) return;
+    for (const level in data.levels) {
+      if (!(level in levelOffsets)) continue;
+      levelStates[level] = { ...data.levels[level], puzzle: getPuzzleForLevel(level) };
+    }
+    if (data.currentLevel in levelOffsets) currentLevel = data.currentLevel;
+  } catch (e) { /* bad or missing save: start fresh */ }
+}
+
+function setLevel(level) {
+  if (!levelStates[level]) {
+    levelStates[level] = createFreshState(level);
+  }
+  currentLevel = level;
+  document.querySelectorAll('#level-select button').forEach(btn => btn.classList.remove('active'));
+  document.getElementById('btn-' + level).classList.add('active');
+  input.value = "";
+  hideDropdown();
+  renderCurrentLevel();
+  input.focus();
+}
+
+function getCurrent() {
+  return levelStates[currentLevel];
+}
+
+function renderCurrentLevel() {
+  const s = getCurrent();
+  showClues();
+  renderGuesses();
+  updateCounter();
+  updateButtons();
+  const msg = document.getElementById('message');
+  msg.className = s.solved && s.guesses.some(g => g.correct) ? "correct" : "";
+  msg.textContent = s.message;
+  document.getElementById('score').textContent = s.score || "";
+  saveState();
+}
+
+function init() {
+  document.getElementById('date').textContent = TODAY.toLocaleDateString();
+  loadState();
+  setLevel(currentLevel);
+}
+
+function showClues() {
+  const s = getCurrent();
+  const container = document.getElementById('clues');
+  container.innerHTML = "";
+  const clues = s.puzzle.clues[currentLevel];
+  for (let i = 0; i <= s.clueIndex && i < clues.length; i++) {
+    const div = document.createElement('div');
+    div.className = 'clue';
+    div.textContent = `Clue ${i + 1}: ${clues[i]}`;
+    container.appendChild(div);
+  }
+}
+
+function nextClue() {
+  const s = getCurrent();
+  if (s.solved || s.guesses.length >= s.maxGuesses) return;
+  const clues = s.puzzle.clues[currentLevel];
+  if (s.clueIndex >= clues.length - 1) return;
+
+  // Use a guess for requesting the next clue
+  s.guesses.push({ text: "(Next Clue)", correct: false });
+  s.clueIndex++;
+  s.message = "Next clue revealed. (Guess used)";
+
+  if (s.guesses.length >= s.maxGuesses) {
+    s.solved = true;
+    s.message = `Out of guesses. The country was ${s.puzzle.country}.`;
+  }
+
+  renderCurrentLevel();
+}
+
+function makeGuess() {
+  const s = getCurrent();
+  if (s.solved || s.guesses.length >= s.maxGuesses) return;
+
+  const raw = input.value.trim();
+  if (!raw) return;
+
+  // Only real countries count, and a repeat doesn't use a guess.
+  const country = resolveCountry(raw);
+  if (!country) {
+    s.message = `"${raw}" isn't in the country list. Pick one from the suggestions.`;
+    renderCurrentLevel();
+    return;
+  }
+  if (s.guesses.some(g => g.text === country)) {
+    s.message = `You already guessed ${country}.`;
+    input.value = "";
+    hideDropdown();
+    renderCurrentLevel();
+    return;
+  }
+
+  input.value = "";
+  hideDropdown();
+
+  const isCorrect = country === s.puzzle.country;
+  s.guesses.push({ text: country, correct: isCorrect });
+
+  if (isCorrect) {
+    s.solved = true;
+    const cluesUsed = s.clueIndex + 1;
+    const score = Math.max(10, 70 - (cluesUsed * 10));
+    s.score = `Score: ${score} (used ${cluesUsed} clue${cluesUsed > 1 ? 's' : ''} on ${currentLevel})`;
+    s.message = `CORRECT! It was ${s.puzzle.country}.`;
+  } else {
+    if (s.clueIndex < s.puzzle.clues[currentLevel].length - 1) {
+      s.clueIndex++;
+      s.message = "Not quite. Next clue revealed.";
+    } else {
+      s.message = "Not quite. That was the last clue, so keep guessing.";
+    }
+    if (s.guesses.length >= s.maxGuesses) {
+      s.solved = true;
+      s.message = `Out of guesses. The country was ${s.puzzle.country}.`;
+    }
+  }
+
+  renderCurrentLevel();
+}
+
+function renderGuesses() {
+  const s = getCurrent();
+  const container = document.getElementById('guesses');
+  container.innerHTML = "";
+  s.guesses.forEach(g => {
+    const div = document.createElement('div');
+    div.className = 'guess ' + (g.correct ? 'correct' : 'wrong');
+    div.textContent = g.text;
+    container.appendChild(div);
+  });
+}
+
+function updateCounter() {
+  const s = getCurrent();
+  document.getElementById('counter').textContent = `Guesses: ${s.guesses.length} / ${s.maxGuesses}`;
+}
+
+function updateButtons() {
+  const s = getCurrent();
+  const clues = s.puzzle.clues[currentLevel];
+  const outOfGuesses = s.guesses.length >= s.maxGuesses;
+  document.getElementById('next-btn').disabled = s.solved || s.clueIndex >= clues.length - 1 || outOfGuesses;
+  document.getElementById('guess-btn').disabled = s.solved || outOfGuesses;
+  input.disabled = s.solved || outOfGuesses;
+}
+
+// Autocomplete
+function hideDropdown() {
+  dropdown.style.display = "none";
+  dropdown.innerHTML = "";
+  activeOption = -1;
+}
+
+function highlightOption(index) {
+  const options = dropdown.querySelectorAll('.option');
+  if (options.length === 0) return;
+  activeOption = Math.max(0, Math.min(options.length - 1, index));
+  options.forEach((opt, i) => opt.classList.toggle('active', i === activeOption));
+  options[activeOption].scrollIntoView({ block: 'nearest' });
+}
+
+input.addEventListener('input', () => {
+  const val = normalizeName(input.value);
+  hideDropdown();
+  if (!val) return;
+
+  // Countries already guessed are left out. Names that start with the text come first.
+  const guessed = new Set(getCurrent().guesses.map(g => g.text));
+  const starts = [], contains = [];
+  countries.forEach(c => {
+    if (guessed.has(c)) return;
+    const terms = searchTerms.get(c);
+    if (terms.some(t => t.startsWith(val))) starts.push(c);
+    else if (terms.some(t => t.includes(val))) contains.push(c);
+  });
+  const matches = starts.concat(contains).slice(0, 8);
+  if (matches.length === 0) return;
+
+  matches.forEach((country) => {
+    const div = document.createElement('div');
+    div.className = 'option';
+    div.textContent = country;
+    div.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      input.value = country;
+      hideDropdown();
+      input.focus();
+    });
+    dropdown.appendChild(div);
+  });
+
+  dropdown.style.display = "block";
+});
+
+input.addEventListener('keydown', (e) => {
+  const open = dropdown.style.display === "block";
+  if (e.key === 'ArrowDown' && open) {
+    e.preventDefault();
+    highlightOption(activeOption + 1);
+  } else if (e.key === 'ArrowUp' && open) {
+    e.preventDefault();
+    highlightOption(activeOption - 1);
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    const options = dropdown.querySelectorAll('.option');
+    if (open && activeOption >= 0 && options[activeOption]) {
+      input.value = options[activeOption].textContent;
+    }
+    makeGuess();
+  } else if (e.key === 'Escape') {
+    hideDropdown();
+  }
+});
+
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('#input-area')) {
+    hideDropdown();
+  }
+});
+
+init();
+</script>
+</body>
+</html>
